@@ -1,0 +1,503 @@
+openapi: 3.1.0
+info:
+  title: Post-Quantum E2EE Messaging API
+  version: 1.0.0
+  description: >
+    Zero-knowledge relay API for an end-to-end encrypted messaging app.
+    The server stores and routes only ciphertext and public key material.
+    Private keys and plaintext exist solely on client devices. Key agreement
+    uses hybrid PQXDH (Curve25519 + ML-KEM); the ongoing session uses the
+    Double Ratchet plus the Sparse Post-Quantum Ratchet (SPQR).
+  license:
+    name: Proprietary
+
+servers:
+  - url: https://api.example.com
+    description: Production
+
+tags:
+  - name: Accounts
+  - name: Auth
+  - name: Keys
+  - name: Messages
+  - name: Devices
+
+paths:
+  /v1/accounts/register:
+    post:
+      tags: [Accounts]
+      summary: Request a verification code
+      description: Initiates registration. Identifier is hashed server-side; never stored in plaintext.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, transport]
+              properties:
+                identifier:
+                  type: string
+                  description: Phone number (E.164) or email.
+                  example: "+15551234567"
+                transport:
+                  type: string
+                  enum: [sms, email]
+      responses:
+        "202":
+          description: Verification code dispatched.
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /v1/accounts/verify:
+    post:
+      tags: [Accounts]
+      summary: Confirm verification code and create the account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, code, registrationId]
+              properties:
+                identifier:
+                  type: string
+                  example: "+15551234567"
+                code:
+                  type: string
+                  example: "493021"
+                registrationId:
+                  type: integer
+                  description: Client-generated Signal registration ID.
+      responses:
+        "200":
+          description: Account created/verified.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenPair"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Exchange a refresh token for a new access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        "200":
+          description: New token pair.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenPair"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/accounts:
+    delete:
+      tags: [Accounts]
+      summary: Delete account and all server-side material
+      responses:
+        "204":
+          description: Account and associated keys/messages deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/keys:
+    put:
+      tags: [Keys]
+      summary: Upload identity key and prekeys (EC + ML-KEM)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KeyUpload"
+      responses:
+        "204":
+          description: Keys stored.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/keys/count:
+    get:
+      tags: [Keys]
+      summary: Remaining one-time prekey counts
+      description: Clients poll this to replenish before exhaustion.
+      responses:
+        "200":
+          description: Current counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ecOneTimePrekeys:
+                    type: integer
+                    example: 42
+                  pqOneTimePrekeys:
+                    type: integer
+                    example: 40
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/keys/{userId}:
+    get:
+      tags: [Keys]
+      summary: Fetch a recipient's prekey bundle
+      description: >
+        Returns the identity key, EC signed prekey, one EC one-time prekey,
+        and one ML-KEM prekey. The one-time keys are marked consumed.
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: Prekey bundle.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrekeyBundle"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/messages/{recipientId}:
+    post:
+      tags: [Messages]
+      summary: Submit an encrypted envelope for delivery
+      parameters:
+        - name: recipientId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Envelope"
+      responses:
+        "202":
+          description: Queued (and pushed if recipient online).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messageId:
+                    type: string
+                    format: uuid
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/messages:
+    get:
+      tags: [Messages]
+      summary: Pull queued ciphertext (offline catch-up)
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+            maximum: 500
+      responses:
+        "200":
+          description: Pending envelopes.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StoredEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/receipts:
+    post:
+      tags: [Messages]
+      summary: Submit encrypted delivery/read receipts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recipientId, envelope]
+              properties:
+                recipientId:
+                  type: string
+                  format: uuid
+                envelope:
+                  type: string
+                  format: byte
+                  description: Encrypted receipt payload (base64).
+      responses:
+        "202":
+          description: Receipt queued.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/devices:
+    get:
+      tags: [Devices]
+      summary: List linked devices
+      responses:
+        "200":
+          description: Devices.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Device"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Devices]
+      summary: Link a new device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, identityKey]
+              properties:
+                name:
+                  type: string
+                identityKey:
+                  type: string
+                  format: byte
+      responses:
+        "201":
+          description: Device linked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/devices/{id}:
+    delete:
+      tags: [Devices]
+      summary: Unlink a device
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Device unlinked.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Resource not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: Too many requests.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    TokenPair:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          description: Short-lived JWT.
+        refreshToken:
+          type: string
+        expiresIn:
+          type: integer
+          description: Access token lifetime in seconds.
+          example: 900
+
+    EcPrekey:
+      type: object
+      required: [keyId, publicKey]
+      properties:
+        keyId:
+          type: integer
+        publicKey:
+          type: string
+          format: byte
+          description: Curve25519 public key (base64).
+
+    EcSignedPrekey:
+      allOf:
+        - $ref: "#/components/schemas/EcPrekey"
+        - type: object
+          required: [signature]
+          properties:
+            signature:
+              type: string
+              format: byte
+
+    PqPrekey:
+      type: object
+      required: [keyId, kemPublicKey]
+      properties:
+        keyId:
+          type: integer
+        kemPublicKey:
+          type: string
+          format: byte
+          description: ML-KEM public key (~1.2 KB, base64).
+
+    PqSignedPrekey:
+      allOf:
+        - $ref: "#/components/schemas/PqPrekey"
+        - type: object
+          required: [signature]
+          properties:
+            signature:
+              type: string
+              format: byte
+              description: Signature over the ML-KEM key by the identity key.
+
+    KeyUpload:
+      type: object
+      required: [identityKey, ecSignedPrekey, pqSignedPrekey]
+      properties:
+        identityKey:
+          type: string
+          format: byte
+          description: Curve25519 identity public key.
+        ecSignedPrekey:
+          $ref: "#/components/schemas/EcSignedPrekey"
+        pqSignedPrekey:
+          $ref: "#/components/schemas/PqSignedPrekey"
+        ecOneTimePrekeys:
+          type: array
+          items:
+            $ref: "#/components/schemas/EcPrekey"
+        pqOneTimePrekeys:
+          type: array
+          items:
+            $ref: "#/components/schemas/PqPrekey"
+
+    PrekeyBundle:
+      type: object
+      properties:
+        registrationId:
+          type: integer
+        identityKey:
+          type: string
+          format: byte
+        ecSignedPrekey:
+          $ref: "#/components/schemas/EcSignedPrekey"
+        ecOneTimePrekey:
+          $ref: "#/components/schemas/EcPrekey"
+        pqPrekey:
+          $ref: "#/components/schemas/PqPrekey"
+
+    Envelope:
+      type: object
+      required: [ciphertext]
+      properties:
+        ciphertext:
+          type: string
+          format: byte
+          description: Opaque encrypted payload (base64). Server cannot read.
+        type:
+          type: integer
+          description: Message type hint for the client (e.g. prekey vs. whisper).
+
+    StoredEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            messageId:
+              type: string
+              format: uuid
+            senderId:
+              type: string
+              format: uuid
+              nullable: true
+              description: Null when sealed-sender is used.
+            createdAt:
+              type: string
+              format: date-time
+
+    Device:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        lastSeen:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+
+security:
+  - bearerAuth: []

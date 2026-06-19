@@ -1,0 +1,100 @@
+[tools]
+go = "1.26.0"
+
+[env]
+# Override these in .env or shell for non-default values
+DATABASE_URL = "postgres://chatapp:chatapp@localhost:5432/chatapp?sslmode=disable"
+REDIS_URL = "redis://localhost:6379"
+JWT_SECRET = "dev-secret-change-in-production-min-32-chars"
+PORT = "8080"
+LOG_LEVEL = "debug"
+
+[tasks.infra]
+description = "Start Postgres + Redis in Docker (background)"
+run = "docker compose up postgres redis -d"
+
+[tasks.infra-down]
+description = "Stop and remove Docker infra volumes"
+run = "docker compose down -v"
+
+[tasks.dev]
+description = "Start API locally against Dockerised Postgres + Redis"
+depends = ["infra"]
+run = "cd api && go run ./cmd/server"
+
+[tasks.docker]
+description = "Build and start the full stack in Docker"
+run = "docker compose up --build"
+
+[tasks.build]
+description = "Build the API binary to api/bin/server"
+run = "cd api && go build -o bin/server ./cmd/server"
+
+[tasks.test]
+description = "Run unit tests (fast, no containers)"
+run = "cd api && go test -short -race ./..."
+
+[tasks.test-all]
+description = "Run all tests including integration (requires Docker daemon)"
+run = "cd api && go test -race ./..."
+
+[tasks.test-invariants]
+description = "Run zero-knowledge invariant suite"
+run = "cd api && go test -race -run TestInvariant ./test/..."
+
+[tasks.lint]
+description = "Run golangci-lint"
+run = "cd api && golangci-lint run ./..."
+
+[tasks.tidy]
+description = "Tidy Go module"
+run = "cd api && go mod tidy"
+
+[tasks.migrate-up]
+description = "Apply pending migrations (uses DATABASE_URL env)"
+run = "cd api && migrate -path internal/store/migrations -database $DATABASE_URL up"
+
+[tasks.migrate-down]
+description = "Roll back one migration"
+run = "cd api && migrate -path internal/store/migrations -database $DATABASE_URL down 1"
+
+# ─── Flutter tasks ────────────────────────────────────────────────────────────
+
+[tasks.app-get]
+description = "Install Flutter dependencies"
+run = "cd app && fvm flutter pub get"
+
+[tasks.app-test]
+description = "Run Flutter unit + widget tests"
+run = "cd app && fvm flutter test"
+
+[tasks.app-analyze]
+description = "Run Flutter analyzer"
+run = "cd app && fvm flutter analyze"
+
+[tasks.app-build-android]
+description = "Build Android debug APK"
+run = "cd app && fvm flutter build apk --debug"
+
+[tasks.app-build-ios]
+description = "Build iOS debug (requires macOS)"
+run = "cd app && fvm flutter build ios --debug --no-codesign"
+
+[tasks.app-run]
+description = "Run the Flutter app on connected device/emulator"
+depends = ["infra"]
+run = "cd app && fvm flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8080"
+
+# ─── Manual release builds (read app/config.json — see app/config.example.json) ──
+
+[tasks.app-release-android]
+description = "Build a release Android APK using app/config.json"
+run = "cd app && fvm flutter build apk --release --dart-define-from-file=config.json"
+
+[tasks.app-release-appbundle]
+description = "Build a release Android App Bundle (Play Store) using app/config.json"
+run = "cd app && fvm flutter build appbundle --release --dart-define-from-file=config.json"
+
+[tasks.app-release-ios]
+description = "Build a release iOS app (requires macOS) using app/config.json"
+run = "cd app && fvm flutter build ios --release --dart-define-from-file=config.json"

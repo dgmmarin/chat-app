@@ -1,0 +1,4 @@
+{
+  "_comment": "Build-time config for manual Flutter builds. Copy to config.json (gitignored) and set the URL of your deployed API. Keys are passed as --dart-define values; read in lib/main.dart via String.fromEnvironment.",
+  "API_BASE_URL": "https://api.your-domain.com"
+}

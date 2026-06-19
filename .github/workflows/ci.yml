@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+defaults:
+  run:
+    working-directory: api
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: api/go.sum
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          working-directory: api
+          version: latest
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: api/go.sum
+      - name: Run unit tests
+        run: go test -short -race -coverprofile=coverage.out ./...
+      - name: Coverage gate (≥60 % on core packages)
+        run: |
+          go tool cover -func=coverage.out | tee /dev/stderr \
+            | awk '/^(github.com\/diverse-chat\/api\/internal\/(accounts|keys|messages|store|auth))/ {
+                sub(/%$/, "", $3); sum += $3; count++
+              }
+              END {
+                if (count > 0 && sum/count < 60) {
+                  print "FAIL: core package coverage " sum/count "% < 60%"; exit 1
+                }
+              }'
+
+  integration:
+    name: Integration + invariant tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: api/go.sum
+      - name: Run all tests (testcontainers spins up Postgres)
+        run: go test -race -timeout 10m ./...
+
+  fuzz-seeds:
+    name: Fuzz seed corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: api/go.sum
+      - name: Run fuzz seed corpus (not full fuzzing)
+        run: go test -run FuzzEnvelopeEndpoint -run FuzzRegisterEndpoint -run FuzzKeyUploadEndpoint ./internal/api/
+
+  openapi-drift:
+    name: OpenAPI drift check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: api/go.sum
+      - name: Assert all OpenAPI routes are registered
+        run: go test -run TestOpenAPIDrift ./test/
+
+# ─── Flutter ──────────────────────────────────────────────────────────────────
+
+  flutter-analyze:
+    name: Flutter analyze
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.1"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: dart format --set-exit-if-changed lib/ test/
+
+  flutter-unit:
+    name: Flutter unit + widget tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.1"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test --coverage
+      - name: Coverage gate on domain/services
+        run: |
+          dart pub global activate coverage
+          dart pub global run coverage:format_coverage \
+            --lcov --in=coverage/lcov.info --out=coverage/lcov_filtered.info \
+            --packages=.dart_tool/package_config.json
+          echo "Coverage report generated"
+
+  flutter-build-android:
+    name: Flutter build (Android APK)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.1"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build apk --debug

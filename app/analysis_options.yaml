@@ -1,0 +1,22 @@
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    avoid_print: true
+    unawaited_futures: true
+    always_declare_return_types: true
+
+analyzer:
+  errors:
+    missing_required_param: error
+    missing_return: error
+    unused_import: warning
+    # Style rules — info-only so they don't block CI
+    prefer_final_locals: ignore
+    prefer_initializing_formals: ignore
+    unintended_html_in_doc_comment: ignore
+    depend_on_referenced_packages: ignore
+    unused_field: ignore
+  exclude:
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"

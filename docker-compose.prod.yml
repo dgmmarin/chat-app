@@ -1,0 +1,57 @@
+# Production deployment for the API (deployed separately from the apps).
+#
+#   cp .env.example .env   # then fill in real secrets
+#   docker compose -f docker-compose.prod.yml up -d
+#
+# All configuration comes from .env — there are NO inline secret defaults here,
+# so a missing/empty value fails fast rather than shipping a dev secret.
+# postgres and redis are internal-only (no published ports); point DATABASE_URL
+# and REDIS_URL at managed services and drop those blocks if you host them out.
+services:
+  postgres:
+    image: postgres:16-alpine
+    env_file: .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    # Prebuilt image from your registry. Build & push manually, then deploy:
+    #   docker build -t $API_IMAGE ./api && docker push $API_IMAGE
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      REDIS_URL: ${REDIS_URL:?set REDIS_URL in .env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      PORT: "8080"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

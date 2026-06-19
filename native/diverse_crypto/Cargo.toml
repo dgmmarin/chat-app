@@ -1,0 +1,19 @@
+[package]
+name = "diverse_crypto"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hybrid X25519 + ML-KEM-768 key agreement (PQXDH core) with a C ABI for Flutter FFI. Spike."
+
+[lib]
+# cdylib -> .so/.dylib/.dll for FFI; staticlib kept for potential iOS xcframework.
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
+ml-kem = "0.2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+hkdf = "0.12"
+sha2 = "0.10"
+chacha20poly1305 = "0.10"
+zeroize = "1"

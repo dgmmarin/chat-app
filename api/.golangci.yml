@@ -1,0 +1,28 @@
+version: "2"
+
+linters:
+  enable:
+    - errcheck
+    - gosimple
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - misspell
+    - gofmt
+    - noctx
+
+  settings:
+    errcheck:
+      exclude-functions:
+        - (net/http.ResponseWriter).Write
+        - (*go.uber.org/zap.Logger).Sync
+
+issues:
+  exclude-rules:
+    # Test files are allowed looser errcheck
+    - path: _test\.go
+      linters: [errcheck]
+    # nolint comments we added intentionally
+    - linters: [noctx]
+      text: "context.Background"

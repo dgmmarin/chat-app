@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS pending_verifications;
+DROP TABLE IF EXISTS messages;
+DROP TABLE IF EXISTS pq_one_time_prekeys;
+DROP TABLE IF EXISTS one_time_prekeys;
+DROP TABLE IF EXISTS pq_signed_prekeys;
+DROP TABLE IF EXISTS signed_prekeys;
+DROP TABLE IF EXISTS identity_keys;
+DROP TABLE IF EXISTS accounts;
+DROP EXTENSION IF EXISTS "uuid-ossp";
